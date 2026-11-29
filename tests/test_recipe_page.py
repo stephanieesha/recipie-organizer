@@ -70,6 +70,18 @@ SCENARIOS = r"""
 
   from_notes_not_read_yet: () => show({ title: 'Garlic noodles', status: 'needs_manual', ingredients: [], directions: [], caption_raw: 'Garlic noodles\nBoil noodles.' }),
 
+  imported_from_a_file: () => show({
+    source_url: 'https://www.instagram.com/reel/AAA/', platform: 'instagram', import_source: 'File: saved_posts.json',
+  }),
+
+  imported_from_pasted_notes: () => show({ caption_raw: 'Garlic noodles\nBoil noodles.', import_source: 'Pasted notes' }),
+
+  imported_from_a_folder_with_markup_in_its_name: () => show({ import_source: 'Folder: <b>Mum\'s</b> & "Dad\'s"' }),
+
+  added_without_a_source: () => show({ import_source: null }),
+
+  added_with_an_empty_source: () => show({ import_source: '' }),
+
   not_found: () => show({}, false),
 """
 
@@ -146,3 +158,33 @@ def test_a_note_that_could_not_be_read_says_so_and_keeps_its_title_and_text(page
 
 def test_a_recipe_that_is_not_found_says_so(pages):
     assert pages["not_found"]["card"] == "<p>Recipe not found.</p>"
+
+
+def test_a_recipe_from_an_import_says_where_it_was_imported_from(pages):
+    card = pages["imported_from_a_file"]["card"]
+    assert '<div class="import-source">Imported from <span class="source-tag">File: saved_posts.json</span></div>' in card
+
+
+def test_the_line_about_the_import_comes_after_the_link_back_to_the_post(pages):
+    card = pages["imported_from_a_file"]["card"]
+    assert card.index("View original on instagram") < card.index("Imported from")
+
+
+def test_a_recipe_from_notes_says_where_it_was_imported_from_too(pages):
+    card = pages["imported_from_pasted_notes"]["card"]
+    assert '<div class="import-source">Imported from <span class="source-tag">Pasted notes</span></div>' in card
+    assert "View original" not in card
+
+
+def test_the_source_is_made_safe_to_put_in_the_page(pages):
+    card = pages["imported_from_a_folder_with_markup_in_its_name"]["card"]
+    assert 'Imported from <span class="source-tag">Folder: &lt;b&gt;Mum&#39;s&lt;/b&gt; &amp; &quot;Dad&#39;s&quot;</span>' in card
+    assert "<b>" not in card
+
+
+@pytest.mark.parametrize("name", ["from_a_link", "from_notes", "added_without_a_source", "added_with_an_empty_source"])
+def test_a_recipe_that_was_not_imported_says_nothing_about_an_import(pages, name):
+    card = pages[name]["card"]
+    assert "Imported from" not in card
+    assert "source-tag" not in card
+    assert "import-source" not in card

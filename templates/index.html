@@ -44,6 +44,7 @@
     .status-extracted { background: #DEE9DC; color: #2E4A2E; }
     .status-pending { background: #F6DCE5; color: #68012D; }
     .status-needs_manual { background: #F0E4CF; color: #6B4E1F; }
+    .source-tag { font-size: 10px; padding: 2px 8px; border-radius: 10px; font-weight: 500; background: #fff; border: 1px solid #EBC9D6; color: #7C5A67; }
     .recipe-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
     .empty-state { color: #7C5A67; font-size: 13px; text-align: center; padding: 20px 0; }
     .caption-prompt { background: #fff; border-radius: 8px; padding: 12px; margin-top: 8px; }
@@ -179,7 +180,7 @@
             ${thumb}
             <div class="recipe-info">
               <div class="recipe-title">${esc(title)}</div>
-              <div class="recipe-meta">${esc(r.platform)}${r.category_name ? ' &middot; ' + esc(r.category_name) : ''} &middot; <span class="status-tag status-${r.status}">${r.status.replace('_', ' ')}</span></div>
+              <div class="recipe-meta">${esc(r.platform)}${r.category_name ? ' &middot; ' + esc(r.category_name) : ''} &middot; <span class="status-tag status-${r.status}">${r.status.replace('_', ' ')}</span>${r.import_source ? ` <span class="source-tag" title="Where this recipe was imported from">${esc(r.import_source)}</span>` : ''}</div>
             </div>
             <div class="recipe-actions">
               ${r.status === 'pending' ? `<button class="small" onclick="promptCaption(${r.id})">Add caption</button>` : `<a href="/recipes/${r.id}"><button class="small">View</button></a>`}
@@ -286,6 +287,7 @@
     let importSkipped = 0;
     let importFilesRead = 0;
     let importFilesSkipped = 0;
+    let importSource = null;
     let importBusy = false;
 
     function isNote(item) {
@@ -393,6 +395,7 @@
       importSkipped = data.skipped;
       importFilesRead = data.files_read || 0;
       importFilesSkipped = (data.files_skipped || 0) + notSent;
+      importSource = data.source || null;
       selectImport('all');
     }
 
@@ -490,6 +493,7 @@
       const body = { links: chosen.filter((item) => !isNote(item)).map((item) => item.url) };
       const notes = chosen.filter(isNote).map((item) => item.text);
       if (notes.length > 0) body.notes = notes;
+      if (importSource) body.source = importSource;
 
       messageBox.innerHTML = '<p style="color:#7C5A67;font-size:13px;">Importing - this can take a while, since each TikTok video needs a live lookup and each note is read by the AI...</p>';
       setImportBusy(true);

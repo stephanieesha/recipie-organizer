@@ -40,10 +40,10 @@ def _row_to_recipe(row) -> dict:
 
 def add_recipe(conn, source_url: str, platform: str, caption_raw: str = None,
                 category_id: int = None, thumbnail_url: str = None, user_id: int = None,
-                title: str = None) -> dict:
+                title: str = None, import_source: str = None) -> dict:
     cursor = conn.execute(
-        "INSERT INTO recipes (source_url, platform, caption_raw, status, category_id, thumbnail_url, user_id, title) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)",
-        (source_url, platform, caption_raw, category_id, thumbnail_url, user_id, title),
+        "INSERT INTO recipes (source_url, platform, caption_raw, status, category_id, thumbnail_url, user_id, title, import_source) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
+        (source_url, platform, caption_raw, category_id, thumbnail_url, user_id, title, import_source),
     )
     conn.commit()
     return get_recipe(conn, cursor.lastrowid)

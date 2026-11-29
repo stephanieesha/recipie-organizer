@@ -629,6 +629,7 @@ def test_the_notes_preview_lists_links_and_recipes_written_out_in_the_order_they
     assert response.get_json() == {
         "limit": 0,
         "skipped": 1,
+        "source": "Pasted notes",
         "links": [
             {"url": REEL, "platform": "instagram", "already_saved": False},
             {"kind": "note", "text": NOTE, "title": "Garlic noodles", "url": "", "platform": "notes", "already_saved": False},

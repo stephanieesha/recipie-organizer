@@ -21,6 +21,8 @@
     .recipe-title { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
     .recipe-hero-image { width: 100%; max-height: 320px; object-fit: cover; border-radius: 8px; margin-bottom: 16px; display: block; }
     .source-link { font-size: 12px; color: #8A1A44; margin-bottom: 18px; display: block; }
+    .import-source { font-size: 12px; color: #7C5A67; margin: 0 0 18px; }
+    .source-tag { font-size: 10px; padding: 2px 8px; border-radius: 10px; font-weight: 500; background: #fff; border: 1px solid #EBC9D6; color: #7C5A67; }
     .section-label { font-size: 12px; font-weight: 600; color: #7C5A67; text-transform: uppercase; letter-spacing: 0.04em; margin: 18px 0 8px; }
     ul.ingredients, ol.directions { padding-left: 20px; margin: 0; }
     ul.ingredients li, ol.directions li { margin-bottom: 6px; font-size: 14px; line-height: 1.5; }
@@ -81,6 +83,9 @@
       html += `<h2 class="recipe-title">${esc(r.title || 'Untitled recipe')}</h2>`;
       if (r.source_url) {
         html += `<a href="${esc(r.source_url)}" target="_blank" class="source-link">View original on ${esc(r.platform)}</a>`;
+      }
+      if (r.import_source) {
+        html += `<div class="import-source">Imported from <span class="source-tag">${esc(r.import_source)}</span></div>`;
       }
 
       html += '<div class="section-label">Ingredients</div>';

@@ -24,6 +24,7 @@ from auth import create_user, authenticate_user, get_user_by_id, EmailAlreadyExi
 from url_utils import detect_platform, extract_urls_from_text, find_recipe_link, is_post_link, link_key
 from import_parser import MAX_UPLOAD_BYTES, ImportFileError, read_export
 from folder_reader import read_folder
+from import_source import PASTED_NOTES, clean_source, file_source, folder_source
 from notes_parser import item_key, read_notes
 from tiktok_oembed import fetch_tiktok_data, TikTokFetchError
 from recipe_extractor import extract_recipe, NoRecipeFoundError, ExtractionError
@@ -459,14 +460,18 @@ def _notes_chosen_on_the_preview(chosen) -> list:
 
 
 def _chosen_on_the_preview(data) -> tuple:
-    """The links and the notes ticked on the preview, as (links, notes)."""
+    """The links and the notes ticked on the preview, and the source the preview named, as (links, notes, source)."""
     if not isinstance(data, dict):
         raise BadImportRequest(NOTHING_CHOSEN, 400)
     links = _links_chosen_on_the_preview(data.get("links"))
     notes = _notes_chosen_on_the_preview(data.get("notes"))
     if not links and not notes:
         raise BadImportRequest(NOTHING_CHOSEN, 400)
-    return links, notes
+    try:
+        source = clean_source(data.get("source"))
+    except ValueError:
+        raise BadImportRequest("The source of this import is not valid", 400)
+    return links, notes, source
 
 
 def _mark_already_saved(items: list, key_of) -> None:
@@ -489,7 +494,7 @@ def import_preview():
     except BadImportRequest as e:
         return jsonify({"error": str(e)}), e.status
     _mark_already_saved(links, lambda link: link_key(link["url"]))
-    return jsonify({"limit": max_bulk_links(), "links": links})
+    return jsonify({"limit": max_bulk_links(), "links": links, "source": file_source(request.files["file"].filename)})
 
 
 @app.route("/api/recipes/notes-preview", methods=["POST"])
@@ -505,7 +510,7 @@ def notes_preview():
     except ImportFileError as e:
         return jsonify({"error": str(e)}), 422
     _mark_already_saved(items, item_key)
-    return jsonify({"limit": max_bulk_links(), "links": items, "skipped": left_out})
+    return jsonify({"limit": max_bulk_links(), "links": items, "skipped": left_out, "source": PASTED_NOTES})
 
 
 @app.route("/api/recipes/folder-preview", methods=["POST"])
@@ -523,6 +528,7 @@ def folder_preview():
     return jsonify({
         "limit": max_bulk_links(), "links": found.items, "skipped": found.left_out,
         "files_read": found.files_read, "files_skipped": found.files_skipped,
+        "source": folder_source([file.filename or "" for file in uploaded]),
     })
 
 
@@ -532,9 +538,10 @@ def bulk_import():
     """Saves the links and notes ticked on the preview (JSON), or every link in an uploaded file."""
     try:
         if request.is_json:
-            links, notes = _chosen_on_the_preview(request.get_json(silent=True))
+            links, notes, source = _chosen_on_the_preview(request.get_json(silent=True))
         else:
             links, notes = _links_in_uploaded_file(), []
+            source = file_source(request.files["file"].filename)
     except BadImportRequest as e:
         return jsonify({"error": str(e)}), e.status
     if max_bulk_links() and len(links) + len(notes) > max_bulk_links():
@@ -549,7 +556,7 @@ def bulk_import():
             if link_key(url) in saved:
                 summary["already_saved"] += 1
                 continue
-            recipe = add_recipe(conn, url, platform, user_id=_user_id())
+            recipe = add_recipe(conn, url, platform, user_id=_user_id(), import_source=source)
             saved[link_key(url)] = recipe["id"]
             summary["recipe_ids"].append(recipe["id"])
 
@@ -580,7 +587,7 @@ def bulk_import():
                 summary["already_saved"] += 1
                 continue
             recipe = add_recipe(conn, note["url"], note["platform"], caption_raw=note["text"],
-                                title=note["title"], user_id=_user_id())
+                                title=note["title"], user_id=_user_id(), import_source=source)
             summary["recipe_ids"].append(recipe["id"])
             result = _run_extraction(conn, recipe["id"], note["text"], "note")
             if result["status"] == "extracted":

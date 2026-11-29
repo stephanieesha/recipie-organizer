@@ -70,13 +70,13 @@ async function newPage() {
     return elements[id];
   }
 
-  const page = { posts: [], gets: [], replies: {}, el: element };
+  const page = { posts: [], gets: [], replies: {}, getReplies: {}, el: element };
 
   async function fakeFetch(url, options) {
     options = options || {};
     if (!options.method || options.method === 'GET') {
       page.gets.push(url);
-      return { ok: true, status: 200, json: async () => [] };
+      return { ok: true, status: 200, json: async () => page.getReplies[url] || [] };
     }
     page.posts.push({
       url,
@@ -146,8 +146,9 @@ async function newPage() {
     page.call(boxes[row][0].match(/onchange="([^"]*)"/)[1]);
   };
 
-  page.preview = async (links, limit, name) => {
-    page.replies['/api/recipes/import-preview'] = { status: 200, body: { limit, links } };
+  // Previews a file of these links; extra is what else the server says about it (its source, say).
+  page.preview = async (links, limit, name, extra) => {
+    page.replies['/api/recipes/import-preview'] = { status: 200, body: { limit, links, ...extra } };
     page.chooseFile(name || 'saved_posts.json');
     await page.click('previewButton');
   };
@@ -161,8 +162,8 @@ async function newPage() {
     await page.click('folderPreviewButton');
   };
 
-  page.previewNotes = async (items, limit, skipped, text) => {
-    page.replies['/api/recipes/notes-preview'] = { status: 200, body: { limit, links: items, skipped } };
+  page.previewNotes = async (items, limit, skipped, text, extra) => {
+    page.replies['/api/recipes/notes-preview'] = { status: 200, body: { limit, links: items, skipped, ...extra } };
     page.typeNotes(text || 'my notes');
     await page.click('notesPreviewButton');
   };
@@ -180,6 +181,7 @@ async function newPage() {
       markedSaved: [...list.matchAll(/<label[\s\S]*?<\/label>/g)].map((m) => m[0].includes('already saved')),
       urls: [...list.matchAll(/<span class="import-url"[^>]*>([^<]*)<\/span>/g)].map((m) => m[1]),
       listHtml: list,
+      recipeList: element('recipeList').innerHTML,
       importLabel: button.textContent,
       importDisabled: button.disabled,
       selectAllLabel: element('selectAllButton').textContent,
@@ -714,6 +716,80 @@ SCENARIOS = r"""
     page.tick(30);
     await page.call('importSelected()');
     return { sentWithNothingTicked, sentWithTooMany: page.posts.length };
+  },
+
+  source_of_a_file: async (page) => {
+    page.replies['/api/recipes/bulk-import'] = { status: 200, body: { recipe_ids: [1, 2] } };
+    await page.preview(reels(2), 25, 'saved_posts.json', { source: 'File: saved_posts.json' });
+    await page.click('importButton');
+    return page.posts.map((post) => post.body);
+  },
+
+  source_of_pasted_notes: async (page) => {
+    page.replies['/api/recipes/bulk-import'] = { status: 200, body: { recipe_ids: [1, 2] } };
+    await page.previewNotes([reel(1), note(1)], 25, 0, 'my notes', { source: 'Pasted notes' });
+    await page.click('importButton');
+    return page.posts.map((post) => post.body);
+  },
+
+  source_of_a_folder_with_one_recipe_unticked: async (page) => {
+    page.replies['/api/recipes/bulk-import'] = { status: 200, body: { recipe_ids: [1] } };
+    await page.previewFolder([reel(1), note(1)], 25, { source: 'Folder: Recipes' });
+    page.tick(0);
+    await page.click('importButton');
+    return page.posts.map((post) => post.body);
+  },
+
+  no_source_named_by_the_preview: async (page) => {
+    page.replies['/api/recipes/bulk-import'] = { status: 200, body: { recipe_ids: [1] } };
+    await page.preview(reels(2), 25);
+    await page.click('importButton');
+    return page.posts.map((post) => post.body);
+  },
+
+  an_empty_source_is_not_sent: async (page) => {
+    page.replies['/api/recipes/bulk-import'] = { status: 200, body: { recipe_ids: [1] } };
+    await page.preview(reels(2), 25, 'saved_posts.json', { source: '' });
+    await page.click('importButton');
+    return page.posts.map((post) => post.body);
+  },
+
+  source_of_an_earlier_preview_is_forgotten: async (page) => {
+    page.replies['/api/recipes/bulk-import'] = { status: 200, body: { recipe_ids: [1] } };
+    await page.preview(reels(2), 25, 'first.json', { source: 'File: first.json' });
+    await page.previewNotes([note(1)], 25, 0, 'my notes');
+    await page.click('importButton');
+    return page.posts.map((post) => post.body);
+  },
+
+  source_of_the_latest_preview_is_sent: async (page) => {
+    page.replies['/api/recipes/bulk-import'] = { status: 200, body: { recipe_ids: [1] } };
+    await page.preview(reels(2), 25, 'first.json', { source: 'File: first.json' });
+    await page.previewNotes([note(1)], 25, 0, 'my notes', { source: 'Pasted notes' });
+    await page.click('importButton');
+    return page.posts.map((post) => post.body);
+  },
+
+  source_is_sent_again_when_an_import_is_tried_again: async (page) => {
+    page.replies['/api/recipes/bulk-import'] = { status: 400, body: { error: 'Too many recipes in one import (the limit is 25)' } };
+    await page.preview(reels(2), 25, 'saved_posts.json', { source: 'File: saved_posts.json' });
+    await page.click('importButton');
+    page.replies['/api/recipes/bulk-import'] = { status: 200, body: { recipe_ids: [1, 2] } };
+    await page.click('importButton');
+    return page.posts.slice(1).map((post) => post.body);
+  },
+
+  home_list_with_sources: async (page) => {
+    page.getReplies['/api/recipes'] = [
+      { id: 1, title: 'Pancakes', platform: 'instagram', status: 'extracted', import_source: 'File: saved_posts.json' },
+      { id: 2, title: 'Noodles', platform: 'tiktok', status: 'pending', category_name: 'Dinner', import_source: null },
+      { id: 3, title: 'Tart', platform: 'notes', status: 'extracted', import_source: 'Folder: <img src=x onerror=alert(1)> & "Mum\'s"' },
+      { id: 4, title: 'Rice', platform: 'notes', status: 'needs_manual' },
+      { id: 5, title: 'Soup', platform: 'notes', status: 'extracted', category_name: 'Lunch', import_source: 'Pasted notes' },
+      { id: 6, title: 'Stew', platform: 'notes', status: 'extracted', import_source: '' },
+    ];
+    await page.call('loadRecipes()');
+    return page.view().recipeList;
   },
 """
 
@@ -1431,3 +1507,76 @@ def test_a_folder_preview_replaces_the_preview_of_a_file_and_does_not_keep_its_c
     assert result["file"]["summary"] == "Found 3 recipes."
     assert result["folder"]["urls"] == [reel(9)]
     assert result["folder"]["summary"] == "Found 1 recipe in 1 file."
+
+
+# ---------- where the recipes came from ----------
+
+def test_the_source_a_file_preview_names_is_sent_with_what_was_ticked(screens):
+    assert screens["source_of_a_file"][1] == {"links": [reel(1), reel(2)], "source": "File: saved_posts.json"}
+
+
+def test_the_source_a_notes_preview_names_is_sent_with_the_links_and_the_notes(screens):
+    assert screens["source_of_pasted_notes"][1] == {"links": [reel(1)], "notes": [note_text(1)], "source": "Pasted notes"}
+
+
+def test_the_source_a_folder_preview_names_is_sent_even_when_some_recipes_are_unticked(screens):
+    assert screens["source_of_a_folder_with_one_recipe_unticked"][1] == {
+        "links": [], "notes": [note_text(1)], "source": "Folder: Recipes",
+    }
+
+
+def test_a_preview_that_names_no_source_sends_none(screens):
+    assert screens["no_source_named_by_the_preview"][1] == {"links": [reel(1), reel(2)]}
+
+
+def test_a_source_that_is_empty_is_not_sent(screens):
+    assert screens["an_empty_source_is_not_sent"][1] == {"links": [reel(1), reel(2)]}
+
+
+def test_the_source_of_an_earlier_preview_is_not_sent_with_a_later_one(screens):
+    assert screens["source_of_an_earlier_preview_is_forgotten"][-1] == {"links": [], "notes": [note_text(1)]}
+
+
+def test_the_source_of_the_latest_preview_is_the_one_sent(screens):
+    assert screens["source_of_the_latest_preview_is_sent"][-1] == {"links": [], "notes": [note_text(1)], "source": "Pasted notes"}
+
+
+def test_trying_an_import_again_sends_the_same_source(screens):
+    first, second = screens["source_is_sent_again_when_an_import_is_tried_again"]
+    assert first == second == {"links": [reel(1), reel(2)], "source": "File: saved_posts.json"}
+
+
+def home_rows(list_html):
+    return list_html.split('<div class="recipe-row">')[1:]
+
+
+def test_a_recipe_that_was_imported_shows_where_it_came_from_in_the_list(screens):
+    rows = home_rows(screens["home_list_with_sources"])
+    assert len(rows) == 6
+    assert '<span class="source-tag" title="Where this recipe was imported from">File: saved_posts.json</span>' in rows[0]
+    assert '<span class="source-tag" title="Where this recipe was imported from">Pasted notes</span>' in rows[4]
+
+
+def test_the_source_comes_after_the_platform_the_category_and_the_status(screens):
+    rows = home_rows(screens["home_list_with_sources"])
+    assert re.search(
+        r'notes &middot; Lunch &middot; <span class="status-tag status-extracted">extracted</span> <span class="source-tag"[^>]*>Pasted notes</span></div>',
+        rows[4],
+    )
+
+
+def test_a_recipe_with_no_source_has_no_tag_in_the_list(screens):
+    rows = home_rows(screens["home_list_with_sources"])
+    for row in (rows[1], rows[3], rows[5]):
+        assert "source-tag" not in row
+    assert '<span class="status-tag status-pending">pending</span></div>' in rows[1]
+
+
+def test_the_source_in_the_list_is_shown_as_text_not_run_as_html(screens):
+    row = home_rows(screens["home_list_with_sources"])[2]
+    assert "Folder: &lt;img src=x onerror=alert(1)&gt; &amp; &quot;Mum&#39;s&quot;</span>" in row
+    assert "<img" not in row
+
+
+def test_the_list_page_has_a_style_for_the_source_tag():
+    assert ".source-tag {" in PAGE.read_text()

@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS recipes (
     thumbnail_url TEXT,
     category_id INTEGER REFERENCES categories(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    user_id INTEGER REFERENCES users(id)
+    user_id INTEGER REFERENCES users(id),
+    import_source TEXT
 );
 
 CREATE TABLE IF NOT EXISTS usage_counters (
@@ -94,7 +95,8 @@ CREATE TABLE IF NOT EXISTS recipes (
     thumbnail_url TEXT,
     category_id INTEGER REFERENCES categories(id),
     created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'),
-    user_id INTEGER REFERENCES users(id)
+    user_id INTEGER REFERENCES users(id),
+    import_source TEXT
 );
 
 CREATE TABLE IF NOT EXISTS usage_counters (
@@ -110,6 +112,9 @@ ALTER TABLE categories ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users
 ALTER TABLE recipes ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id);
 ALTER TABLE categories DROP CONSTRAINT IF EXISTS categories_name_key;
 CREATE UNIQUE INDEX IF NOT EXISTS categories_user_name_key ON categories (user_id, name);
+
+-- Recipes remember where an import found them (the file, the folder, pasted notes).
+ALTER TABLE recipes ADD COLUMN IF NOT EXISTS import_source TEXT;
 """
 
 # Columns added after the original release - ALTER TABLE ADD COLUMN keeps
@@ -120,6 +125,7 @@ MIGRATIONS = [
     ("recipes", "category_id", "INTEGER REFERENCES categories(id)"),
     ("recipes", "user_id", "INTEGER REFERENCES users(id)"),
     ("categories", "user_id", "INTEGER REFERENCES users(id)"),
+    ("recipes", "import_source", "TEXT"),
 ]
 
 # Tables whose primary key column is called id, so INSERTs can return the new id on PostgreSQL.
