@@ -6,6 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
+from auth import create_user
 from db import get_connection, init_db
 from notes_parser import note_key
 from recipe_storage import (
@@ -24,6 +25,17 @@ def conn():
         connection = get_connection(db_path)
         yield connection
         connection.close()
+
+
+@pytest.fixture
+def person(conn):
+    """The id of a person with an account. A recipe belongs to an account, and PostgreSQL insists it exists."""
+    return create_user(conn, "cook@example.com", "correct-horse")["id"]
+
+
+@pytest.fixture
+def other_person(conn, person):
+    return create_user(conn, "other@example.com", "correct-horse")["id"]
 
 
 def test_add_recipe_starts_as_pending(conn):
@@ -166,41 +178,41 @@ def test_get_recipes_by_category_empty_for_category_with_no_recipes(conn):
 
 # ---------- the posts a person has saved ----------
 
-def test_saved_links_lists_each_saved_post_by_what_it_goes_to(conn):
-    first = add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", user_id=1)
-    second = add_recipe(conn, "https://www.tiktok.com/@chef/video/123", "tiktok", user_id=1)
-    assert saved_links(conn, user_id=1) == {"instagram:AAA": first["id"], "tiktok:123": second["id"]}
+def test_saved_links_lists_each_saved_post_by_what_it_goes_to(conn, person):
+    first = add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", user_id=person)
+    second = add_recipe(conn, "https://www.tiktok.com/@chef/video/123", "tiktok", user_id=person)
+    assert saved_links(conn, user_id=person) == {"instagram:AAA": first["id"], "tiktok:123": second["id"]}
 
 
-def test_saved_links_only_lists_that_persons_recipes(conn):
-    add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", user_id=1)
-    mine = add_recipe(conn, "https://www.instagram.com/reel/BBB/", "instagram", user_id=2)
-    assert saved_links(conn, user_id=2) == {"instagram:BBB": mine["id"]}
+def test_saved_links_only_lists_that_persons_recipes(conn, person, other_person):
+    add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", user_id=person)
+    mine = add_recipe(conn, "https://www.instagram.com/reel/BBB/", "instagram", user_id=other_person)
+    assert saved_links(conn, user_id=other_person) == {"instagram:BBB": mine["id"]}
 
 
-def test_saved_links_without_a_person_lists_every_recipe(conn):
-    add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", user_id=1)
-    add_recipe(conn, "https://www.instagram.com/reel/BBB/", "instagram", user_id=2)
+def test_saved_links_without_a_person_lists_every_recipe(conn, person, other_person):
+    add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", user_id=person)
+    add_recipe(conn, "https://www.instagram.com/reel/BBB/", "instagram", user_id=other_person)
     assert set(saved_links(conn)) == {"instagram:AAA", "instagram:BBB"}
 
 
-def test_a_post_saved_twice_is_listed_with_its_oldest_recipe(conn):
-    older = add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", user_id=1)
-    add_recipe(conn, "https://www.instagram.com/p/AAA/?igsh=1", "instagram", user_id=1)
-    assert saved_links(conn, user_id=1) == {"instagram:AAA": older["id"]}
+def test_a_post_saved_twice_is_listed_with_its_oldest_recipe(conn, person):
+    older = add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", user_id=person)
+    add_recipe(conn, "https://www.instagram.com/p/AAA/?igsh=1", "instagram", user_id=person)
+    assert saved_links(conn, user_id=person) == {"instagram:AAA": older["id"]}
 
 
-def test_saved_links_leaves_out_recipes_whose_link_is_not_one_post(conn):
-    add_recipe(conn, "https://www.instagram.com/chef_one/", "instagram", user_id=1)
-    add_recipe(conn, "not a link at all", "instagram", user_id=1)
-    add_recipe(conn, "", "instagram", user_id=1)
-    assert saved_links(conn, user_id=1) == {}
+def test_saved_links_leaves_out_recipes_whose_link_is_not_one_post(conn, person):
+    add_recipe(conn, "https://www.instagram.com/chef_one/", "instagram", user_id=person)
+    add_recipe(conn, "not a link at all", "instagram", user_id=person)
+    add_recipe(conn, "", "instagram", user_id=person)
+    assert saved_links(conn, user_id=person) == {}
 
 
-def test_a_removed_recipe_is_no_longer_saved(conn):
-    recipe = add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", user_id=1)
-    delete_recipe(conn, recipe["id"], user_id=1)
-    assert saved_links(conn, user_id=1) == {}
+def test_a_removed_recipe_is_no_longer_saved(conn, person):
+    recipe = add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", user_id=person)
+    delete_recipe(conn, recipe["id"], user_id=person)
+    assert saved_links(conn, user_id=person) == {}
 
 
 # ---------- recipes written in notes ----------
@@ -233,33 +245,33 @@ def test_a_recipe_that_could_not_be_read_keeps_the_title_it_was_added_with(conn)
     assert (stuck["status"], stuck["title"]) == ("needs_manual", "Garlic noodles")
 
 
-def test_a_recipe_with_no_link_is_saved_by_its_words(conn):
-    note = add_recipe(conn, "", "notes", caption_raw=NOTE, user_id=1)
-    assert saved_links(conn, user_id=1) == {note_key(NOTE): note["id"]}
+def test_a_recipe_with_no_link_is_saved_by_its_words(conn, person):
+    note = add_recipe(conn, "", "notes", caption_raw=NOTE, user_id=person)
+    assert saved_links(conn, user_id=person) == {note_key(NOTE): note["id"]}
 
 
-def test_a_recipe_with_no_link_is_found_again_however_its_words_are_spaced_or_capitalised(conn):
-    note = add_recipe(conn, "", "notes", caption_raw=NOTE, user_id=1)
-    assert saved_links(conn, user_id=1)[note_key(NOTE.upper().replace("\n", "\n\n "))] == note["id"]
+def test_a_recipe_with_no_link_is_found_again_however_its_words_are_spaced_or_capitalised(conn, person):
+    note = add_recipe(conn, "", "notes", caption_raw=NOTE, user_id=person)
+    assert saved_links(conn, user_id=person)[note_key(NOTE.upper().replace("\n", "\n\n "))] == note["id"]
 
 
-def test_a_note_saved_twice_is_listed_with_its_oldest_recipe(conn):
-    older = add_recipe(conn, "", "notes", caption_raw=NOTE, user_id=1)
-    add_recipe(conn, "", "notes", caption_raw=NOTE, user_id=1)
-    assert saved_links(conn, user_id=1) == {note_key(NOTE): older["id"]}
+def test_a_note_saved_twice_is_listed_with_its_oldest_recipe(conn, person):
+    older = add_recipe(conn, "", "notes", caption_raw=NOTE, user_id=person)
+    add_recipe(conn, "", "notes", caption_raw=NOTE, user_id=person)
+    assert saved_links(conn, user_id=person) == {note_key(NOTE): older["id"]}
 
 
-def test_a_recipe_with_a_link_is_saved_by_its_link_not_by_its_caption(conn):
-    recipe = add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", caption_raw=NOTE, user_id=1)
-    assert saved_links(conn, user_id=1) == {"instagram:AAA": recipe["id"]}
+def test_a_recipe_with_a_link_is_saved_by_its_link_not_by_its_caption(conn, person):
+    recipe = add_recipe(conn, "https://www.instagram.com/reel/AAA/", "instagram", caption_raw=NOTE, user_id=person)
+    assert saved_links(conn, user_id=person) == {"instagram:AAA": recipe["id"]}
 
 
-def test_a_recipe_with_a_link_that_is_not_one_post_is_not_saved_by_its_caption(conn):
-    add_recipe(conn, "https://www.instagram.com/chef_one/", "instagram", caption_raw=NOTE, user_id=1)
-    assert saved_links(conn, user_id=1) == {}
+def test_a_recipe_with_a_link_that_is_not_one_post_is_not_saved_by_its_caption(conn, person):
+    add_recipe(conn, "https://www.instagram.com/chef_one/", "instagram", caption_raw=NOTE, user_id=person)
+    assert saved_links(conn, user_id=person) == {}
 
 
-def test_only_that_persons_notes_are_listed(conn):
-    add_recipe(conn, "", "notes", caption_raw=NOTE, user_id=1)
-    mine = add_recipe(conn, "", "notes", caption_raw=NOTE + " Serves two.", user_id=2)
-    assert saved_links(conn, user_id=2) == {note_key(NOTE + " Serves two."): mine["id"]}
+def test_only_that_persons_notes_are_listed(conn, person, other_person):
+    add_recipe(conn, "", "notes", caption_raw=NOTE, user_id=person)
+    mine = add_recipe(conn, "", "notes", caption_raw=NOTE + " Serves two.", user_id=other_person)
+    assert saved_links(conn, user_id=other_person) == {note_key(NOTE + " Serves two."): mine["id"]}

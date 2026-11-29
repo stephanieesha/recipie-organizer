@@ -575,7 +575,8 @@ SCENARIOS = r"""
       noteFile('Recipes/a.md'), noteFile('Recipes/b.DOCX'), noteFile('Recipes/c.htm'), noteFile('Recipes/d.txt'), noteFile('Recipes/e.markdown'), noteFile('Recipes/f.html'),
       noteFile('Recipes/photo.jpg'), noteFile('Recipes/data.json'), noteFile('Recipes/no-extension'), noteFile('Recipes/old.doc'),
       noteFile('Recipes/.DS_Store'), noteFile('Recipes/.hidden.txt'), noteFile('Recipes/.obsidian/x.md'), noteFile('.trash/y.md'),
-      noteFile('Recipes/~$lock.docx'), noteFile('__MACOSX/Recipes/._a.md'),
+      noteFile('Recipes/~$lock.docx'), noteFile('__MACOSX/Recipes/._a.md'), noteFile('__MACOSX/Recipes/a.md'),
+      noteFile('Recipes/notes.txt.bak'), noteFile('Recipes/a.md.zip'), noteFile('Recipes/page.html5'),
       noteFile('Recipes/big.txt', 10 * MB + 1), noteFile('Recipes/exactly.txt', 10 * MB),
     ]);
     return { posts: page.posts, view: page.view() };
@@ -601,7 +602,7 @@ SCENARIOS = r"""
 
   folder_with_too_many_notes: async (page) => {
     const many = (count) => Array.from({ length: count }, (_, i) => noteFile('Recipes/note' + i + '.txt', 100));
-    page.chooseFolder(many(501));
+    page.chooseFolder(many(501).concat([noteFile('Recipes/photo.jpg'), noteFile('Recipes/.DS_Store'), noteFile('__MACOSX/Recipes/a.md')]));
     await page.click('folderPreviewButton');
     const tooMany = { view: page.view(), posts: page.posts.length };
     await page.previewFolder([reel(1)], 25, {}, many(500).concat([noteFile('Recipes/photo.jpg')]));
@@ -1340,7 +1341,8 @@ def test_the_page_and_the_server_agree_on_which_files_are_not_read(screens):
         "Recipes/a.md", "Recipes/b.DOCX", "Recipes/c.htm", "Recipes/d.txt", "Recipes/e.markdown", "Recipes/f.html",
         "Recipes/photo.jpg", "Recipes/data.json", "Recipes/no-extension", "Recipes/old.doc",
         "Recipes/.DS_Store", "Recipes/.hidden.txt", "Recipes/.obsidian/x.md", ".trash/y.md",
-        "Recipes/~$lock.docx", "__MACOSX/Recipes/._a.md", "Recipes/exactly.txt",
+        "Recipes/~$lock.docx", "__MACOSX/Recipes/._a.md", "__MACOSX/Recipes/a.md",
+        "Recipes/notes.txt.bak", "Recipes/a.md.zip", "Recipes/page.html5", "Recipes/exactly.txt",
     ]
     sent = [form[1] for form in screens["folder_only_notes_are_sent"]["posts"][0]["body"]["form"]]
     assert sent == [name for name in names if folder_reader.is_note_file(name, 1000)]
@@ -1366,7 +1368,7 @@ def test_only_the_files_that_can_be_notes_are_sent(screens):
     assert sent == [
         "Recipes/a.md", "Recipes/b.DOCX", "Recipes/c.htm", "Recipes/d.txt", "Recipes/e.markdown", "Recipes/f.html", "Recipes/exactly.txt",
     ]
-    assert result["view"]["summary"] == f"Found 1 recipe in 3 files. 11 files were {NOT_READ}"
+    assert result["view"]["summary"] == f"Found 1 recipe in 3 files. 15 files were {NOT_READ}"
 
 
 def test_every_recipe_in_the_folder_is_listed_and_starts_ticked(screens):
@@ -1407,6 +1409,7 @@ def test_a_folder_with_no_files_that_can_be_notes_says_so_without_asking_the_ser
 
 
 def test_a_folder_with_more_notes_than_can_be_read_at_once_says_how_many_and_is_not_sent(screens):
+    # The folder also holds a photo, a hidden file and a file under __MACOSX: none of them is a note, so none is counted.
     result = screens["folder_with_too_many_notes"]
     assert "That folder has 501 notes. The most that can be read at once is 500, so choose a smaller folder." in result["tooMany"]["view"]["message"]
     assert result["tooMany"]["posts"] == 0

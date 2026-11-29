@@ -164,6 +164,13 @@ def test_a_file_too_big_to_be_a_note_is_skipped_and_counted(client, monkeypatch)
     assert (body["files_read"], body["files_skipped"]) == (1, 1)
 
 
+def test_a_file_without_a_name_is_skipped_and_counted(client):
+    # What a browser sends for a file chooser that has nothing chosen: a file with no name and nothing in it.
+    body = preview_folder(client, ("", b""), ("pasta.txt", REEL)).get_json()
+    assert [item["url"] for item in body["links"]] == [REEL]
+    assert (body["files_read"], body["files_skipped"]) == (1, 1)
+
+
 def test_a_file_that_cannot_be_opened_is_skipped_and_the_others_are_still_listed(client):
     body = preview_folder(client, ("broken.docx", b"not a zip"), ("pasta.txt", REEL)).get_json()
     assert [item["url"] for item in body["links"]] == [REEL]

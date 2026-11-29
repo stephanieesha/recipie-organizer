@@ -4,8 +4,10 @@ a whole folder gives. The Word files here are laid out the way Word, LibreOffice
 """
 
 import io
+import lzma
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -105,6 +107,16 @@ def test_hidden_files_and_lock_files_are_not_read(name):
     assert not is_note_file(name, 100)
 
 
+@pytest.mark.parametrize("name", ["__MACOSX/Recipes/notes.txt", "__MACOSX/notes.md", "Recipes/__MACOSX/notes.docx"])
+def test_what_a_mac_adds_to_a_zipped_folder_is_not_read_even_when_it_is_named_like_a_note(name):
+    assert not is_note_file(name, 100)
+
+
+def test_a_file_or_folder_that_only_has_macosx_in_its_name_is_read():
+    assert is_note_file("Recipes/__MACOSX.md", 100)
+    assert is_note_file("Recipes/old__MACOSX/notes.md", 100)
+
+
 def test_a_file_is_read_up_to_the_most_a_note_file_can_hold():
     assert is_note_file("pasta.txt", MAX_NOTE_FILE_BYTES)
     assert not is_note_file("pasta.txt", MAX_NOTE_FILE_BYTES + 1)
@@ -132,6 +144,21 @@ def test_a_text_file_saved_as_utf16_by_notepad_is_read():
 
 def test_bytes_that_are_not_text_are_dropped_and_the_rest_is_read():
     assert note_file_text("pasta.txt", b"caf\xe9 noodles") == "caf noodles"
+
+
+def test_a_utf16_file_with_a_stray_byte_or_a_broken_pair_is_read_without_them():
+    assert note_file_text("pasta.txt", RECIPE.encode("utf-16") + b"\x00") == RECIPE
+    broken_pair = b"\xff\xfe" + "ab".encode("utf-16-le") + b"\x00\xd8" + "cd".encode("utf-16-le")
+    assert note_file_text("pasta.txt", broken_pair) == "abcd"
+
+
+@pytest.mark.parametrize("name", ["PASTA.HTML", "Pasta.Htm"])
+def test_an_html_file_is_known_by_its_ending_in_any_case(name):
+    assert note_file_text(name, b"<p>Pancakes</p><p>Fry them.</p>") == "Pancakes\n\nFry them."
+
+
+def test_a_word_file_is_known_by_its_ending_in_any_case():
+    assert note_file_text("PASTA.DOCX", docx(para(run("Pancakes")))) == "Pancakes"
 
 
 def test_accented_letters_are_kept():
@@ -239,6 +266,81 @@ def test_the_links_of_a_table_row_and_a_list_are_each_written_after_their_own_wo
     assert html(body) == f"one {REEL}\ntwo {POST}"
 
 
+@pytest.mark.parametrize("tag", ["p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "dl", "table", "blockquote", "pre", "figure"])
+def test_a_block_of_words_is_set_apart_from_the_words_around_it_by_an_empty_line(tag):
+    assert html(f"before<{tag}>inside</{tag}>after") == "before\n\ninside\n\nafter"
+
+
+@pytest.mark.parametrize("tag", ["div", "li", "tr", "dt", "dd", "section", "article", "header", "footer", "main", "aside", "nav", "figcaption"])
+def test_a_line_of_words_is_set_apart_from_the_words_around_it_by_a_line_break(tag):
+    assert html(f"before<{tag}>inside</{tag}>after") == "before\ninside\nafter"
+
+
+def test_a_horizontal_line_between_words_on_one_line_is_on_a_line_of_its_own():
+    assert html("one<hr>two") == "one\n---\ntwo"
+
+
+def test_html_written_over_several_lines_has_no_empty_lines_between_its_lines():
+    body = "<div>\n  <div>Pasta</div>\n  <div>Boil it.</div>\n</div>\n<ul>\n  <li>2 eggs</li>\n  <li>1 cup flour</li>\n</ul>"
+    assert html(body) == "Pasta\nBoil it.\n\n2 eggs\n1 cup flour"
+
+
+def test_the_style_in_the_body_a_template_and_a_picture_are_not_words_of_the_note():
+    body = (
+        "<style>p { color: red }</style><p>one</p>"
+        "<template><p>from a template</p></template><p>two</p>"
+        "<svg><title>An icon</title><text>words in a picture</text></svg><p>three</p>"
+    )
+    assert html(body) == "one\n\ntwo\n\nthree"
+
+
+def test_a_hidden_part_inside_a_hidden_part_stays_hidden_until_the_outer_one_closes():
+    assert html("<noscript><template>one</template>two</noscript><p>three</p>") == "three"
+
+
+def test_a_link_in_a_hidden_part_does_not_become_the_link_of_the_words_after_it():
+    body = f'<template><a href="{POST}">hidden</a></template><p><a href="{REEL}">shown</a></p>'
+    assert html(body) == f"shown {REEL}"
+
+
+def test_a_preformatted_block_in_a_hidden_part_does_not_keep_the_line_breaks_of_the_words_after_it():
+    assert html("<noscript><pre>hidden</pre></noscript><p>one\ntwo</p>") == "one two"
+
+
+def test_a_preformatted_block_inside_another_keeps_its_lines_until_the_outer_one_closes():
+    assert html("<pre>one<pre>two</pre>three\nfour</pre>") == "one\n\ntwo\n\nthree\nfour"
+
+
+def test_a_closing_link_tag_that_was_never_opened_is_ignored():
+    assert html("<p>one</a> two</p>") == "one two"
+
+
+def test_a_link_inside_a_link_is_written_once_after_the_outer_words_with_the_outer_address():
+    body = f'<p><a href="{REEL}">outer <a href="{POST}">inner</a> rest</a></p>'
+    assert html(body) == f"outer inner {REEL} rest"
+
+
+def test_a_link_is_written_after_its_words_even_when_the_same_address_was_written_before_it():
+    assert html(f'<p>{REEL}</p><p><a href="{REEL}">same reel again</a></p>') == f"{REEL}\n\nsame reel again {REEL}"
+
+
+def test_a_link_from_google_docs_by_way_of_google_com_without_www_is_unwrapped_too():
+    wrapped = f"https://google.com/url?q={REEL}&amp;sa=D"
+    assert html(f'<p><a href="{wrapped}">Garlic noodles reel</a></p>') == f"Garlic noodles reel {REEL}"
+
+
+def test_the_address_of_a_link_may_have_spaces_tabs_and_line_breaks_around_it():
+    assert html(f'<p><a href="  {REEL}  ">the reel</a></p>') == f"the reel {REEL}"
+    assert html(f'<p><a href="\n  {REEL}\n">the reel</a></p>') == f"the reel {REEL}"
+    assert html(f'<p><a href="\t{REEL}\t">the reel</a></p>') == f"the reel {REEL}"
+    wrapped = f"https://www.google.com/url?q={REEL}&amp;sa=D"
+    assert html(f'<p><a href="\n{wrapped}\n">the reel</a></p>') == f"the reel {REEL}"
+
+
+def test_the_last_words_of_a_page_are_kept_when_they_end_in_the_middle_of_an_ampersand():
+    assert note_file_text("a.html", b"<p>Mix salt&pepper") == "Mix salt&pepper"
+
+
 # ---------- Word ----------
 
 def test_the_paragraphs_of_a_word_file_come_out_as_lines():
@@ -328,8 +430,159 @@ def test_a_word_file_whose_text_is_too_big_to_unpack_is_unreadable(monkeypatch):
     assert note_file_text("a.docx", docx(para(run("x" * 500)))) == "x" * 500
 
 
+def test_a_word_file_whose_text_is_exactly_the_most_that_is_unpacked_is_read(monkeypatch):
+    data = docx(para(run("x" * 500)))
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        size = archive.getinfo("word/document.xml").file_size
+    monkeypatch.setattr(folder_reader, "MAX_DOCX_TEXT_BYTES", size)
+    assert note_file_text("a.docx", data) == "x" * 500
+    monkeypatch.setattr(folder_reader, "MAX_DOCX_TEXT_BYTES", size - 1)
+    with pytest.raises(UnreadableFile):
+        note_file_text("a.docx", data)
+
+
 def test_a_word_file_with_no_words_in_it_is_empty_not_unreadable():
     assert note_file_text("a.docx", docx()) == ""
+
+
+def test_many_empty_paragraphs_in_a_row_are_one_empty_line():
+    data = docx(para(run("one")), para(), para(), para(), para(run("two")))
+    assert note_file_text("a.docx", data) == "one\n\ntwo"
+
+
+def test_a_carriage_return_in_a_paragraph_is_a_line_break():
+    data = docx(para(run("one"), "<w:r><w:cr/></w:r>", run("two")))
+    assert note_file_text("a.docx", data) == "one\ntwo"
+
+
+def test_a_horizontal_line_with_only_spaces_in_it_is_still_a_line_between_notes():
+    data = docx(para(run("one")), para(run("  "), properties=HORIZONTAL_LINE_BORDER), para(run("two")))
+    assert note_file_text("a.docx", data) == "one\n---\ntwo"
+
+
+def test_a_relation_that_does_not_say_where_it_goes_or_what_it_is_called_is_ignored():
+    rels = '<Relationships><Relationship Id="rId5" Type="x"/><Relationship Target="https://example.com/orphan"/></Relationships>'
+    data = docx(para(hyperlink("rId5", "words")), rels=rels)
+    assert note_file_text("a.docx", data) == "words"
+
+
+def test_the_end_of_a_hyperlink_that_was_never_opened_is_ignored():
+    data = docx(para(run("one"), "</w:hyperlink>", run(" two")))
+    assert note_file_text("a.docx", data) == "one two"
+
+
+def test_a_hyperlink_is_written_after_its_words_even_when_the_same_address_was_written_before_it():
+    data = docx(para(run(REEL)), para(hyperlink("rId5", "same reel again")), rels=relations(rId5=REEL))
+    assert note_file_text("a.docx", data) == f"{REEL}\nsame reel again {REEL}"
+
+
+def test_bytes_that_are_not_text_in_a_word_file_are_dropped_and_the_rest_is_read():
+    xml = (WORD_START + "<w:p><w:r><w:t>caf").encode() + b"\xe9" + ("</w:t></w:r></w:p>" + WORD_END).encode()
+    assert note_file_text("a.docx", docx(document=xml)) == "caf"
+
+
+# ---------- Word files that are damaged ----------
+# A damaged zip file fails in a different way for each way it is damaged. Every one of them has to end as a
+# file that is skipped, and not as an error that stops the whole folder.
+
+def set_field(data, at, size, value):
+    data[at:at + size] = value.to_bytes(size, "little")
+
+
+def entries(data):
+    """Where each file has its entry in the list at the end of a zip file."""
+    found, at = [], data.find(b"PK\x01\x02")
+    while at != -1:
+        found.append(at)
+        at = data.find(b"PK\x01\x02", at + 4)
+    return found
+
+
+def where_the_words_start(data):
+    """Where the words of the first file start: after its header, which says how long its name is."""
+    return 30 + int.from_bytes(data[26:28], "little") + int.from_bytes(data[28:30], "little")
+
+
+def a_way_of_squeezing_it_that_nobody_knows(data, first, second):
+    set_field(data, first + 10, 2, 99)
+
+
+def a_password_on_it(data, first, second):
+    set_field(data, first + 8, 2, 1)
+
+
+def squeezed_another_way_and_broken(data, first, second):
+    set_field(data, first + 10, 2, 12)  # bzip2, but what is in it is not
+
+
+def a_broken_stream(data, first, second):
+    data[where_the_words_start(data)] = 0x07  # a kind of block that does not exist
+
+
+def a_stream_that_stops_too_soon(data, first, second):
+    set_field(data, 28, 2, 5000)  # more before the words of the first file than the file has
+    set_field(data, second + 42, 4, 0x7FFFFFFF)  # and the second file is far away, so the two do not overlap
+
+
+def a_list_that_starts_before_the_file(data, first, second):
+    at = data.rindex(b"PK\x05\x06") + 16
+    set_field(data, at, 4, int.from_bytes(data[at:at + 4], "little") + 32)
+
+
+def a_name_that_is_not_text(data, first, second):
+    set_field(data, first + 8, 2, 0x0800)  # the name is said to be UTF-8
+    data[first + 46] = 0xFF  # and its first byte cannot be
+
+
+def lzma_that_is_broken(data, first, second):
+    start = where_the_words_start(data)
+    data[start + 9:start + 17] = b"\xff" * 8
+
+
+# what is done to the file, how the file was squeezed, and the error the zip module gives for it
+DAMAGED_WORD_FILES = {
+    "a way of squeezing it that nobody knows": (a_way_of_squeezing_it_that_nobody_knows, zipfile.ZIP_DEFLATED, NotImplementedError),
+    "a password on it": (a_password_on_it, zipfile.ZIP_DEFLATED, RuntimeError),
+    "squeezed another way and broken": (squeezed_another_way_and_broken, zipfile.ZIP_DEFLATED, OSError),
+    "a broken stream": (a_broken_stream, zipfile.ZIP_DEFLATED, zlib.error),
+    "a stream that stops too soon": (a_stream_that_stops_too_soon, zipfile.ZIP_DEFLATED, EOFError),
+    "a list that starts before the file": (a_list_that_starts_before_the_file, zipfile.ZIP_DEFLATED, ValueError),
+    "a name that is not text": (a_name_that_is_not_text, zipfile.ZIP_DEFLATED, UnicodeDecodeError),
+    "lzma that is broken": (lzma_that_is_broken, zipfile.ZIP_LZMA, lzma.LZMAError),
+}
+
+
+def damaged(name):
+    damage, method, _ = DAMAGED_WORD_FILES[name]
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", method) as archive:
+        archive.writestr("word/document.xml", WORD_START + para(run("Garlic noodles ")) * 20 + WORD_END)
+        archive.writestr("word/_rels/document.xml.rels", relations(rId1=REEL))
+    data = bytearray(buffer.getvalue())
+    first, second = entries(data)
+    damage(data, first, second)
+    return bytes(data)
+
+
+@pytest.mark.parametrize("name", DAMAGED_WORD_FILES)
+def test_a_word_file_that_is_damaged_in_this_way_is_unreadable(name):
+    with pytest.raises(UnreadableFile):
+        note_file_text("a.docx", damaged(name))
+
+
+@pytest.mark.parametrize("name", DAMAGED_WORD_FILES)
+def test_a_file_damaged_in_this_way_fails_the_way_it_is_meant_to_when_it_is_opened_as_a_zip_file(name):
+    # So that each case above is known to reach the part of the reader that is meant for it.
+    with pytest.raises(DAMAGED_WORD_FILES[name][2]):
+        with zipfile.ZipFile(io.BytesIO(damaged(name))) as archive:
+            archive.read("word/document.xml")
+
+
+def test_damaged_word_files_are_skipped_and_counted_and_the_rest_of_the_folder_is_read():
+    files = [file(f"damaged{i}.docx", damaged(name)) for i, name in enumerate(DAMAGED_WORD_FILES)] + [file("pasta.txt", REEL)]
+    found = read_folder(files)
+    assert [item["url"] for item in found.items] == [REEL]
+    assert (found.files_read, found.files_skipped) == (1, len(DAMAGED_WORD_FILES))
 
 
 # ---------- a whole folder ----------
@@ -436,7 +689,8 @@ def test_a_folder_of_notes_with_nothing_to_import_says_what_a_note_needs():
 
 
 def test_a_folder_with_more_notes_than_can_be_read_at_once_is_refused_and_says_how_many():
-    files = [file(f"note{i}.txt", REEL) for i in range(MAX_FOLDER_FILES + 1)]
+    # The files that are not notes are not counted: only the notes are too many.
+    files = [file(f"note{i}.txt", REEL) for i in range(MAX_FOLDER_FILES + 1)] + [file(f"photo{i}.jpg", b"x") for i in range(3)]
     with pytest.raises(ImportFileError) as error:
         read_folder(files)
     assert f"{MAX_FOLDER_FILES + 1} notes" in str(error.value)
@@ -457,3 +711,7 @@ def test_files_that_are_not_notes_do_not_count_toward_the_most_notes():
 def test_the_most_notes_a_folder_can_have_is_five_hundred_and_the_most_a_file_can_be_is_ten_megabytes():
     assert MAX_FOLDER_FILES == 500
     assert MAX_NOTE_FILE_BYTES == 10 * 1024 * 1024
+
+
+def test_the_most_the_words_of_a_word_file_can_be_once_unpacked_is_twenty_megabytes():
+    assert folder_reader.MAX_DOCX_TEXT_BYTES == 20 * 1024 * 1024
