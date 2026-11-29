@@ -78,6 +78,11 @@
           <input type="file" id="bulkFileInput" accept=".json,.txt,.html" onchange="cancelPreview()" />
           <button id="previewButton" onclick="previewImport()">Preview</button>
         </div>
+        <p style="font-size:12px; margin:4px 0;">Or choose a folder of notes:</p>
+        <div class="form-row">
+          <input type="file" id="folderInput" webkitdirectory multiple onchange="cancelPreview()" />
+          <button id="folderPreviewButton" onclick="previewFolder()">Preview folder</button>
+        </div>
         <p style="font-size:12px; margin:4px 0;">Or paste your notes:</p>
         <textarea id="notesInput" placeholder="Paste your notes here. Put a line with --- between one note and the next." oninput="cancelPreview()" style="margin-bottom:8px;"></textarea>
         <div class="form-row">
@@ -99,6 +104,7 @@
         <p style="font-size:11px; color:#7C5A67;">Instagram: in the app, open Settings, then Accounts Center, Your information and permissions, Download your information. Choose JSON as the format, then upload the saved_posts.json file from the download. Instagram posts are added without a caption, so you paste each caption in afterward.</p>
         <p style="font-size:11px; color:#7C5A67;">TikTok: in the app, open Profile, then the menu, Settings and privacy, Account, Download your data. Choose JSON as the file format, wait for TikTok to prepare it (this can take a few days), then upload the user_data.json file from the download. Only your favorites, the videos you saved with the bookmark button, are imported, not your likes or watch history. TikTok videos are filled in automatically.</p>
         <p style="font-size:11px; color:#7C5A67;">A text file with one link per line works too.</p>
+        <p style="font-size:11px; color:#7C5A67;">Folder: choose the folder your exported notes are in and press Preview folder. Notes saved as text, Markdown, HTML or Word (.docx) files are read, including the ones in folders inside it, and any other file is skipped. Each file is read like pasted notes, so a file can hold several notes with a line with --- (or a horizontal line) between them. Your browser may ask you to confirm before it lets the page read the folder.</p>
         <p style="font-size:11px; color:#7C5A67;">Notes: paste them into the box and press Preview notes. Put a line with --- between one note and the next. A note with a TikTok or Instagram link and a few words is imported as that link. A note with a whole recipe written out (at least 80 characters) is saved as it is, with or without a link, and the AI reads out the ingredients and steps. A note with several links is read as a list of links, and a note with neither is left out.</p>
       </div>
     </div>
@@ -278,6 +284,8 @@
     let importChosen = new Set();
     let importLimit = 0;
     let importSkipped = 0;
+    let importFilesRead = 0;
+    let importFilesSkipped = 0;
     let importBusy = false;
 
     function isNote(item) {
@@ -288,6 +296,7 @@
       importBusy = busy;
       document.getElementById('previewButton').disabled = busy;
       document.getElementById('notesPreviewButton').disabled = busy;
+      document.getElementById('folderPreviewButton').disabled = busy;
       updateImportControls();
     }
 
@@ -315,9 +324,13 @@
       const found = importLinks.length;
       const fresh = newLinkIndexes().length;
       const capped = importLimit > 0 && fresh > importLimit;
-      let summary = `Found ${found} ${found === 1 ? 'recipe' : 'recipes'}.`;
+      const inFiles = importFilesRead > 0 ? ` in ${importFilesRead} ${importFilesRead === 1 ? 'file' : 'files'}` : '';
+      let summary = `Found ${found} ${found === 1 ? 'recipe' : 'recipes'}${inFiles}.`;
       if (fresh < found) {
         summary += ` ${found - fresh} already saved.`;
+      }
+      if (importFilesSkipped > 0) {
+        summary += ` ${importFilesSkipped} ${importFilesSkipped === 1 ? 'file was' : 'files were'} not read: only text, Markdown, HTML and Word files up to 10 MB are read.`;
       }
       if (importSkipped > 0) {
         summary += ` ${importSkipped} ${importSkipped === 1 ? 'note was' : 'notes were'} left out, since a note needs a TikTok or Instagram link or a whole recipe written out.`;
@@ -361,7 +374,7 @@
       renderImportPreview();
     }
 
-    async function showPreview(url, options, waiting) {
+    async function showPreview(url, options, waiting, notSent = 0) {
       const messageBox = document.getElementById('bulkMessage');
       messageBox.innerHTML = `<p style="color:#7C5A67;font-size:13px;">${waiting}</p>`;
       setImportBusy(true);
@@ -378,6 +391,8 @@
       importLinks = data.links;
       importLimit = data.limit;
       importSkipped = data.skipped;
+      importFilesRead = data.files_read || 0;
+      importFilesSkipped = (data.files_skipped || 0) + notSent;
       selectImport('all');
     }
 
@@ -396,6 +411,56 @@
       const formData = new FormData();
       formData.append('file', fileInput.files[0]);
       await showPreview('/api/recipes/import-preview', { method: 'POST', body: formData }, 'Reading the file...');
+    }
+
+    // The folder import. Only the files that can be notes go up, under their paths in the folder, and
+    // the server checks every one again, so these are the limits folder_reader.py has.
+    const NOTE_FILE_TYPES = ['.txt', '.md', '.markdown', '.html', '.htm', '.docx'];
+    const MAX_NOTE_FILE_BYTES = 10 * 1024 * 1024;
+    const MAX_FOLDER_FILES = 500;
+    const MAX_FOLDER_BYTES = 50 * 1024 * 1024;
+
+    function filePath(file) {
+      return file.webkitRelativePath || file.name;
+    }
+
+    // A file that can be a note: a kind of file that holds notes, not hidden, and not too big.
+    function isNoteFile(file) {
+      const parts = filePath(file).split('/').filter(Boolean);
+      const hidden = parts.some((part) => part.startsWith('.') || part.startsWith('~$') || part === '__MACOSX');
+      const name = (parts[parts.length - 1] || '').toLowerCase();
+      return !hidden && NOTE_FILE_TYPES.some((type) => name.endsWith(type)) && file.size <= MAX_NOTE_FILE_BYTES;
+    }
+
+    async function previewFolder() {
+      if (importBusy) return;
+      const messageBox = document.getElementById('bulkMessage');
+      const files = [...document.getElementById('folderInput').files];
+      messageBox.innerHTML = '';
+      cancelPreview();
+
+      if (!files.length) {
+        messageBox.innerHTML = '<div class="error-box">Choose a folder first.</div>';
+        return;
+      }
+
+      const notes = files.filter(isNoteFile);
+      let error = '';
+      if (notes.length === 0) {
+        error = 'There are no notes in this folder that can be read. Notes are .txt, .md, .html or .docx files.';
+      } else if (notes.length > MAX_FOLDER_FILES) {
+        error = `That folder has ${notes.length} notes. The most that can be read at once is ${MAX_FOLDER_FILES}, so choose a smaller folder.`;
+      } else if (notes.reduce((total, file) => total + file.size, 0) > MAX_FOLDER_BYTES) {
+        error = 'Those notes add up to more than 50 MB, which is too much to read at once. Choose a smaller folder.';
+      }
+      if (error) {
+        messageBox.innerHTML = `<div class="error-box">${esc(error)}</div>`;
+        return;
+      }
+
+      const formData = new FormData();
+      notes.forEach((file) => formData.append('files', file, filePath(file)));
+      await showPreview('/api/recipes/folder-preview', { method: 'POST', body: formData }, 'Reading the folder...', files.length - notes.length);
     }
 
     async function previewNotes() {
@@ -443,6 +508,7 @@
 
       const saved = data.recipe_ids || [];
       document.getElementById('bulkFileInput').value = '';
+      document.getElementById('folderInput').value = '';
       document.getElementById('notesInput').value = '';
       cancelPreview();
       if (saved.length > 0) {

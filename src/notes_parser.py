@@ -55,6 +55,14 @@ def read_notes(text: str):
     is no link. left_out counts the notes that were neither. Each recipe is listed once.
     Raises ImportFileError, with a message for the person, when there is nothing to import.
     """
+    items, left_out = notes_in(text)
+    if not items:
+        raise ImportFileError(NOTHING_TO_IMPORT)
+    return items, left_out
+
+
+def notes_in(text: str):
+    """The same as read_notes, except that a text with nothing to import is not an error: it gives ([], left_out)."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
 
     items = {}
@@ -67,14 +75,15 @@ def read_notes(text: str):
         if not found:
             left_out += 1
         for item in found:
-            key = item_key(item)
-            # A recipe written out is better than a bare link to the same post.
-            if key not in items or ("kind" in item and "kind" not in items[key]):
-                items[key] = item
-
-    if not items:
-        raise ImportFileError(NOTHING_TO_IMPORT)
+            add_item(items, item)
     return list(items.values()), left_out
+
+
+def add_item(items: dict, item: dict) -> None:
+    """Lists the recipe once, under its key. A recipe written out is better than a bare link to the same post."""
+    key = item_key(item)
+    if key not in items or ("kind" in item and "kind" not in items[key]):
+        items[key] = item
 
 
 def _items_in(note: str) -> list:

@@ -23,6 +23,7 @@ from limits import client_ip, max_bulk_links, too_many_auth_attempts, too_many_r
 from auth import create_user, authenticate_user, get_user_by_id, EmailAlreadyExists, InvalidCredentials
 from url_utils import detect_platform, extract_urls_from_text, find_recipe_link, is_post_link, link_key
 from import_parser import MAX_UPLOAD_BYTES, ImportFileError, read_export
+from folder_reader import read_folder
 from notes_parser import item_key, read_notes
 from tiktok_oembed import fetch_tiktok_data, TikTokFetchError
 from recipe_extractor import extract_recipe, NoRecipeFoundError, ExtractionError
@@ -105,7 +106,8 @@ def keep_out_of_search_engines(response):
 
 @app.errorhandler(413)
 def upload_too_big(error):
-    return jsonify({"error": f"That file is too big to import (the limit is {MAX_UPLOAD_BYTES // (1024 * 1024)} MB)"}), 413
+    what = "folder" if request.path == "/api/recipes/folder-preview" else "file"
+    return jsonify({"error": f"That {what} is too big to import (the limit is {MAX_UPLOAD_BYTES // (1024 * 1024)} MB)"}), 413
 
 
 @app.route("/robots.txt")
@@ -467,6 +469,17 @@ def _chosen_on_the_preview(data) -> tuple:
     return links, notes
 
 
+def _mark_already_saved(items: list, key_of) -> None:
+    """Marks each item that this person has saved already, by the key their saved recipes are known by."""
+    conn = get_connection()
+    try:
+        saved = saved_links(conn, user_id=_user_id())
+    finally:
+        conn.close()
+    for item in items:
+        item["already_saved"] = key_of(item) in saved
+
+
 @app.route("/api/recipes/import-preview", methods=["POST"])
 @login_required
 def import_preview():
@@ -475,13 +488,7 @@ def import_preview():
         links = _links_in_uploaded_file()
     except BadImportRequest as e:
         return jsonify({"error": str(e)}), e.status
-    conn = get_connection()
-    try:
-        saved = saved_links(conn, user_id=_user_id())
-    finally:
-        conn.close()
-    for link in links:
-        link["already_saved"] = link_key(link["url"]) in saved
+    _mark_already_saved(links, lambda link: link_key(link["url"]))
     return jsonify({"limit": max_bulk_links(), "links": links})
 
 
@@ -497,14 +504,26 @@ def notes_preview():
         items, left_out = read_notes(text)
     except ImportFileError as e:
         return jsonify({"error": str(e)}), 422
-    conn = get_connection()
-    try:
-        saved = saved_links(conn, user_id=_user_id())
-    finally:
-        conn.close()
-    for item in items:
-        item["already_saved"] = item_key(item) in saved
+    _mark_already_saved(items, item_key)
     return jsonify({"limit": max_bulk_links(), "links": items, "skipped": left_out})
+
+
+@app.route("/api/recipes/folder-preview", methods=["POST"])
+@login_required
+def folder_preview():
+    """What a folder of notes would import, without saving anything. Each file goes up under its path in the folder."""
+    uploaded = request.files.getlist("files")
+    if not uploaded:
+        return jsonify({"error": "No folder uploaded"}), 400
+    try:
+        found = read_folder([(file.filename or "", file.read()) for file in uploaded])
+    except ImportFileError as e:
+        return jsonify({"error": str(e)}), 422
+    _mark_already_saved(found.items, item_key)
+    return jsonify({
+        "limit": max_bulk_links(), "links": found.items, "skipped": found.left_out,
+        "files_read": found.files_read, "files_skipped": found.files_skipped,
+    })
 
 
 @app.route("/api/recipes/bulk-import", methods=["POST"])
