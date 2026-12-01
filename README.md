@@ -5,7 +5,8 @@ directions automatically where the platform allows it. Each person signs
 up with an email and password and sees only their own recipes and
 categories. A backlog of saved posts can be imported in bulk from a data
 download, from notes pasted in, or from a folder of notes (see
-"Importing many recipes at once" below).
+"Importing many recipes at once" below). Built to help me access recipies easily
+so I don't save recipes I never try.
 
 ## Important: how Instagram and TikTok are actually handled differs
 
